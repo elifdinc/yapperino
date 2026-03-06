@@ -13,6 +13,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
   hideWindow: () => ipcRenderer.send('window-hide'),
   minimizeWindow: () => ipcRenderer.send('window-minimize'),
 
+  // Transcription (whisper.cpp)
+  checkWhisper: () => ipcRenderer.invoke('check-whisper'),
+  transcribeAudio: (wavBuffer, langdockKey) =>
+    ipcRenderer.invoke('transcribe-audio', wavBuffer, langdockKey),
+
+  // AI Summary (Langdock)
+  generateSummary: (transcript, notes, sections, apiKey) =>
+    ipcRenderer.invoke('generate-summary', transcript, notes, sections, apiKey),
+
   // Platform info
   platform: process.platform,
   isElectron: true,

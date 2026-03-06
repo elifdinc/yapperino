@@ -3,6 +3,42 @@ import janPhoto from './assets/app-icon.png'
 
 const isElectron = !!window.electronAPI
 
+// ============ WAV ENCODING ============
+function encodeWAV(samples, sampleRate) {
+  const numSamples = samples.length
+  const buffer = new ArrayBuffer(44 + numSamples * 2)
+  const view = new DataView(buffer)
+
+  function writeStr(offset, string) {
+    for (let i = 0; i < string.length; i++) {
+      view.setUint8(offset + i, string.charCodeAt(i))
+    }
+  }
+
+  writeStr(0, 'RIFF')
+  view.setUint32(4, 36 + numSamples * 2, true)
+  writeStr(8, 'WAVE')
+  writeStr(12, 'fmt ')
+  view.setUint32(16, 16, true)      // PCM format chunk size
+  view.setUint16(20, 1, true)       // PCM format
+  view.setUint16(22, 1, true)       // Mono
+  view.setUint32(24, sampleRate, true)
+  view.setUint32(28, sampleRate * 2, true) // byte rate
+  view.setUint16(32, 2, true)       // block align
+  view.setUint16(34, 16, true)      // 16-bit
+  writeStr(36, 'data')
+  view.setUint32(40, numSamples * 2, true)
+
+  let offset = 44
+  for (let i = 0; i < numSamples; i++) {
+    const s = Math.max(-1, Math.min(1, samples[i]))
+    view.setInt16(offset, s < 0 ? s * 0x8000 : s * 0x7FFF, true)
+    offset += 2
+  }
+
+  return buffer
+}
+
 // ============ GOOGLE CALENDAR CONFIG ============
 const GOOGLE_SCOPES = 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email'
 
@@ -99,6 +135,20 @@ function extractMeetingLink(event) {
   return null
 }
 
+// ============ SETTINGS HELPERS ============
+function getLangdockKey() {
+  return localStorage.getItem('yapperino_langdock_key') || ''
+}
+function setLangdockKey(key) {
+  localStorage.setItem('yapperino_langdock_key', key)
+}
+function getRefineEnabled() {
+  return localStorage.getItem('yapperino_refine') !== 'false' // default true
+}
+function setRefineEnabled(val) {
+  localStorage.setItem('yapperino_refine', val ? 'true' : 'false')
+}
+
 // ============ TEMPLATES ============
 const TEMPLATES = {
   blank: { name: 'Blank Note', sections: ['Notes'] },
@@ -132,7 +182,7 @@ function formatEventTime(dateStr) {
 function isEventStartingSoon(event) {
   const start = new Date(event.start).getTime()
   const diff = start - Date.now()
-  return diff >= -60000 && diff <= 120000 // within 2 min before to 1 min after
+  return diff >= -60000 && diff <= 120000
 }
 
 function loadMeetings() {
@@ -145,8 +195,8 @@ function saveMeetings(meetings) {
   localStorage.setItem('yapperino_meetings', JSON.stringify(meetings))
 }
 
-// AI summary generation (mock — simulates processing)
-function generateAISummary(transcript, notes, sections) {
+// AI summary generation (mock fallback for web mode)
+function generateMockSummary(transcript, notes, sections) {
   const lines = transcript.filter(t => t.text.trim())
   if (lines.length === 0) return null
 
@@ -218,7 +268,7 @@ function GoogleSetupModal({ onSave, onClose }) {
           <p className="modal-desc">
             One-time setup: Google requires an OAuth Client ID so Yapperino can read your calendar.
             <br /><br />
-            <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Open Google Cloud Console</a> → Create OAuth Client ID (Web app) → enable Calendar API → paste ID below.
+            <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Open Google Cloud Console</a> &rarr; Create OAuth Client ID (Web app) &rarr; enable Calendar API &rarr; paste ID below.
             <br />
             Redirect URI: <code>{window.location.origin}/oauth-callback.html</code>
           </p>
@@ -239,6 +289,108 @@ function GoogleSetupModal({ onSave, onClose }) {
           <button className="btn-primary" onClick={handleSave} disabled={!clientId.trim()}>
             Save & Connect
           </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function SettingsModal({ onClose, whisperInstalled }) {
+  const [apiKey, setApiKey] = useState(getLangdockKey())
+  const [refine, setRefine] = useState(getRefineEnabled())
+  const [showKey, setShowKey] = useState(false)
+
+  const handleSave = () => {
+    setLangdockKey(apiKey.trim())
+    setRefineEnabled(refine)
+    onClose()
+  }
+
+  return (
+    <div className="modal-overlay" onClick={onClose}>
+      <div className="modal" onClick={e => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3>Settings</h3>
+          <button className="modal-close" onClick={onClose}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div className="modal-body">
+          {/* Whisper Status */}
+          <div className="settings-section">
+            <div className="settings-section-label">Transcription Engine</div>
+            <div className={`settings-status ${whisperInstalled ? 'ok' : 'warn'}`}>
+              <div className={`status-dot ${whisperInstalled ? 'green' : 'orange'}`} />
+              {whisperInstalled
+                ? 'whisper.cpp installed (via Whisperino)'
+                : 'whisper.cpp not found — install Whisperino first'}
+            </div>
+            {!whisperInstalled && (
+              <p className="settings-hint">
+                Yapperino uses whisper.cpp from{' '}
+                <a href="https://github.com/jpluer/whisperino" target="_blank" rel="noopener">Whisperino</a>
+                {' '}for local transcription. Install it first, then restart Yapperino.
+              </p>
+            )}
+          </div>
+
+          {/* Langdock API Key */}
+          <div className="settings-section">
+            <div className="settings-section-label">Langdock API Key</div>
+            <p className="settings-hint">
+              Used for AI-powered transcription cleanup and meeting summaries.
+              Get your key from{' '}
+              <a href="https://app.langdock.com/settings/api-keys" target="_blank" rel="noopener">Langdock Settings</a>.
+            </p>
+            <div className="settings-key-input">
+              <input
+                type={showKey ? 'text' : 'password'}
+                className="setup-input"
+                value={apiKey}
+                onChange={e => setApiKey(e.target.value)}
+                placeholder="sk-..."
+              />
+              <button
+                className="btn-show-key"
+                onClick={() => setShowKey(!showKey)}
+                type="button"
+              >
+                {showKey ? (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                    <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                ) : (
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {/* LLM Refinement Toggle */}
+          <div className="settings-section">
+            <label className="settings-toggle">
+              <input
+                type="checkbox"
+                checked={refine}
+                onChange={e => setRefine(e.target.checked)}
+              />
+              <span className="toggle-label">
+                LLM Refinement
+                <span className="toggle-desc">Clean up transcription with AI (removes filler words, fixes punctuation)</span>
+              </span>
+            </label>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button className="btn-secondary" onClick={onClose}>Cancel</button>
+          <button className="btn-primary" onClick={handleSave}>Save</button>
         </div>
       </div>
     </div>
@@ -268,7 +420,7 @@ function MeetingPopup({ event, onStartMeeting, onDismiss }) {
   )
 }
 
-function Sidebar({ meetings, activeMeetingId, onSelect, onNew, onDelete, googleUser, calendarEvents, onConnectGoogle, onDisconnectGoogle }) {
+function Sidebar({ meetings, activeMeetingId, onSelect, onNew, onDelete, googleUser, calendarEvents, onConnectGoogle, onDisconnectGoogle, onOpenSettings }) {
   const [showTemplates, setShowTemplates] = useState(false)
 
   return (
@@ -278,6 +430,12 @@ function Sidebar({ meetings, activeMeetingId, onSelect, onNew, onDelete, googleU
           <img src={janPhoto} alt="Yapperino" className="sidebar-avatar" />
           <span className="sidebar-title">Yapperino</span>
         </div>
+        <button className="btn-settings" onClick={onOpenSettings} title="Settings">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
       </div>
 
       <div className="sidebar-new-wrap">
@@ -330,7 +488,7 @@ function Sidebar({ meetings, activeMeetingId, onSelect, onNew, onDelete, googleU
             <div className="sidebar-item-title">{m.title || 'Untitled Meeting'}</div>
             <div className="sidebar-item-meta">
               {new Date(m.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-              {m.duration > 0 && ` · ${formatDuration(m.duration)}`}
+              {m.duration > 0 && ` \u00b7 ${formatDuration(m.duration)}`}
             </div>
             <button className="sidebar-item-delete" onClick={(e) => { e.stopPropagation(); onDelete(m.id) }} title="Delete">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -374,7 +532,7 @@ function Sidebar({ meetings, activeMeetingId, onSelect, onNew, onDelete, googleU
   )
 }
 
-function TranscriptPanel({ transcript, isRecording, micError }) {
+function TranscriptPanel({ transcript, isRecording, isTranscribing, micError }) {
   const bottomRef = useRef(null)
 
   useEffect(() => {
@@ -385,7 +543,10 @@ function TranscriptPanel({ transcript, isRecording, micError }) {
     <div className="panel transcript-panel">
       <div className="panel-header">
         <h3>Transcript</h3>
-        {isRecording && <span className="recording-badge">Live</span>}
+        <div className="transcript-badges">
+          {isRecording && <span className="recording-badge">Live</span>}
+          {isTranscribing && <span className="transcribing-badge">Transcribing...</span>}
+        </div>
       </div>
       <div className="panel-body transcript-body">
         {micError && (
@@ -555,24 +716,57 @@ export default function App() {
   const [meetings, setMeetings] = useState(loadMeetings)
   const [activeMeetingId, setActiveMeetingId] = useState(null)
   const [isRecording, setIsRecording] = useState(false)
+  const [isTranscribing, setIsTranscribing] = useState(false)
   const [duration, setDuration] = useState(0)
   const [isGenerating, setIsGenerating] = useState(false)
   const [showMashallah, setShowMashallah] = useState(false)
   const [micError, setMicError] = useState(null)
+  const [whisperInstalled, setWhisperInstalled] = useState(false)
 
   // Google Auth state
   const [googleToken, setGoogleToken] = useState(() => getStoredGoogleToken())
   const [googleUser, setGoogleUser] = useState(null)
   const [calendarEvents, setCalendarEvents] = useState([])
   const [showSetup, setShowSetup] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
   const [meetingPopup, setMeetingPopup] = useState(null)
 
+  // Recording refs (Web Speech API fallback)
   const recognitionRef = useRef(null)
+
+  // Recording refs (Whisper.cpp path)
+  const audioContextRef = useRef(null)
+  const streamRef = useRef(null)
+  const processorRef = useRef(null)
+  const pcmChunksRef = useRef([])
+  const transcribeIntervalRef = useRef(null)
+  const isRecordingRef = useRef(false)
+  const activeMeetingIdRef = useRef(null)
+
+  // Timer refs
   const timerRef = useRef(null)
   const startTimeRef = useRef(null)
   const notifiedEventsRef = useRef(new Set())
 
   const activeMeeting = meetings.find(m => m.id === activeMeetingId)
+
+  // Keep refs in sync
+  useEffect(() => {
+    activeMeetingIdRef.current = activeMeetingId
+  }, [activeMeetingId])
+
+  useEffect(() => {
+    isRecordingRef.current = isRecording
+  }, [isRecording])
+
+  // Check whisper installation on mount
+  useEffect(() => {
+    if (isElectron && window.electronAPI?.checkWhisper) {
+      window.electronAPI.checkWhisper().then(installed => {
+        setWhisperInstalled(installed)
+      })
+    }
+  }, [])
 
   // Persist meetings
   useEffect(() => {
@@ -623,7 +817,7 @@ export default function App() {
     }
 
     poll()
-    const interval = setInterval(poll, 30000) // every 30 seconds
+    const interval = setInterval(poll, 30000)
     return () => clearInterval(interval)
   }, [googleToken?.accessToken])
 
@@ -636,7 +830,6 @@ export default function App() {
         if (isEventStartingSoon(event) && !notifiedEventsRef.current.has(event.id)) {
           notifiedEventsRef.current.add(event.id)
           setMeetingPopup(event)
-          // Clean up after 2 hours
           setTimeout(() => notifiedEventsRef.current.delete(event.id), 2 * 60 * 60 * 1000)
           break
         }
@@ -644,7 +837,7 @@ export default function App() {
     }
 
     check()
-    const interval = setInterval(check, 10000) // check every 10 seconds
+    const interval = setInterval(check, 10000)
     return () => clearInterval(interval)
   }, [calendarEvents])
 
@@ -696,18 +889,72 @@ export default function App() {
     if (activeMeetingId === id) setActiveMeetingId(null)
   }
 
+  // ===== Transcribe a PCM chunk via whisper-cli =====
+  async function transcribeChunk(pcmChunks, sampleRate) {
+    if (pcmChunks.length === 0) return
+
+    // Merge Float32Array chunks into one
+    const totalLength = pcmChunks.reduce((acc, c) => acc + c.length, 0)
+    if (totalLength === 0) return
+
+    const merged = new Float32Array(totalLength)
+    let offset = 0
+    for (const chunk of pcmChunks) {
+      merged.set(chunk, offset)
+      offset += chunk.length
+    }
+
+    // Check if there's actual audio (not just silence)
+    const rms = Math.sqrt(merged.reduce((sum, s) => sum + s * s, 0) / merged.length)
+    if (rms < 0.003) return // too quiet, skip
+
+    // Encode as WAV
+    const wavBuffer = encodeWAV(merged, sampleRate)
+
+    // Get settings
+    const langdockKey = getLangdockKey()
+    const refine = getRefineEnabled()
+
+    setIsTranscribing(true)
+    try {
+      const result = await window.electronAPI.transcribeAudio(
+        wavBuffer,
+        refine && langdockKey ? langdockKey : null
+      )
+
+      if (result.success && result.text && result.text.trim()) {
+        const meetingId = activeMeetingIdRef.current
+        if (meetingId) {
+          const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000)
+          const entry = { time: elapsed, text: result.text.trim(), isFinal: true }
+          setMeetings(prev => prev.map(m =>
+            m.id === meetingId
+              ? { ...m, transcript: [...m.transcript, entry] }
+              : m
+          ))
+        }
+      } else if (!result.success) {
+        console.error('Transcription failed:', result.error)
+      }
+    } catch (err) {
+      console.error('Transcription IPC error:', err)
+    } finally {
+      setIsTranscribing(false)
+    }
+  }
+
+  // ===== START RECORDING =====
   async function startRecording() {
     if (!activeMeeting) return
     setMicError(null)
 
-    // 1. Request microphone permission FIRST
+    // 1. Request microphone
+    let stream
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
-      // Stop the test stream immediately — we only needed permission
-      stream.getTracks().forEach(track => track.stop())
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true })
     } catch (err) {
       if (err.name === 'NotAllowedError') {
-        setMicError('Microphone permission denied. Please allow microphone access in your browser settings.')
+        setMicError('Microphone permission denied. Please allow microphone access in your system settings.')
       } else if (err.name === 'NotFoundError') {
         setMicError('No microphone found. Please connect a microphone and try again.')
       } else {
@@ -716,98 +963,211 @@ export default function App() {
       return
     }
 
-    // 2. Start Speech Recognition
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
-    if (!SpeechRecognition) {
-      setMicError('Speech Recognition is not supported. Please use Chrome or Edge.')
-      return
-    }
+    const useWhisper = isElectron && whisperInstalled && window.electronAPI?.transcribeAudio
 
-    const recognition = new SpeechRecognition()
-    recognition.continuous = true
-    recognition.interimResults = true
-    recognition.lang = 'en-US'
-    recognition.maxAlternatives = 1
+    if (useWhisper) {
+      // ===== WHISPER.CPP PATH (Electron) =====
+      try {
+        const audioContext = new AudioContext()
+        const source = audioContext.createMediaStreamSource(stream)
+        const processor = audioContext.createScriptProcessor(4096, 1, 1)
+        const sampleRate = audioContext.sampleRate
 
-    recognition.onresult = (event) => {
-      const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000)
+        pcmChunksRef.current = []
 
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        if (event.results[i].isFinal) {
-          const text = event.results[i][0].transcript.trim()
-          if (text) {
-            const entry = { time: elapsed, text, isFinal: true }
-            setMeetings(prev => prev.map(m =>
-              m.id === activeMeetingId
-                ? { ...m, transcript: [...m.transcript, entry] }
-                : m
-            ))
+        processor.onaudioprocess = (e) => {
+          if (!isRecordingRef.current) return
+          const data = e.inputBuffer.getChannelData(0)
+          pcmChunksRef.current.push(new Float32Array(data))
+        }
+
+        source.connect(processor)
+        processor.connect(audioContext.destination)
+
+        // Store refs for cleanup
+        audioContextRef.current = audioContext
+        streamRef.current = stream
+        processorRef.current = processor
+
+        // Set up chunked transcription (every 12 seconds)
+        const intervalId = setInterval(() => {
+          if (!isRecordingRef.current) return
+          const chunks = pcmChunksRef.current
+          pcmChunksRef.current = []
+          transcribeChunk(chunks, sampleRate)
+        }, 12000)
+
+        transcribeIntervalRef.current = intervalId
+
+        setIsRecording(true)
+        setDuration(activeMeeting.duration || 0)
+
+      } catch (err) {
+        stream.getTracks().forEach(t => t.stop())
+        setMicError(`Failed to start audio capture: ${err.message}`)
+      }
+
+    } else {
+      // ===== WEB SPEECH API PATH (Browser fallback) =====
+      // Stop the getUserMedia stream — Speech Recognition manages its own mic
+      stream.getTracks().forEach(track => track.stop())
+
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
+      if (!SpeechRecognition) {
+        if (isElectron && !whisperInstalled) {
+          setMicError('whisper.cpp not found. Install Whisperino first, then restart Yapperino. Open Settings for details.')
+        } else {
+          setMicError('Speech Recognition is not supported in this browser. Use Chrome or the desktop app.')
+        }
+        return
+      }
+
+      const recognition = new SpeechRecognition()
+      recognition.continuous = true
+      recognition.interimResults = true
+      recognition.lang = 'en-US'
+      recognition.maxAlternatives = 1
+
+      recognition.onresult = (event) => {
+        const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000)
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          if (event.results[i].isFinal) {
+            const text = event.results[i][0].transcript.trim()
+            if (text) {
+              const entry = { time: elapsed, text, isFinal: true }
+              setMeetings(prev => prev.map(m =>
+                m.id === activeMeetingIdRef.current
+                  ? { ...m, transcript: [...m.transcript, entry] }
+                  : m
+              ))
+            }
           }
         }
       }
-    }
 
-    recognition.onerror = (event) => {
-      console.error('Speech recognition error:', event.error)
-      if (event.error === 'no-speech') return // normal, just no speech detected
-      if (event.error === 'aborted') return // we stopped it ourselves
-      if (event.error === 'not-allowed') {
-        setMicError('Microphone access was denied. Please check browser permissions.')
-        stopRecording()
-        return
-      }
-      if (event.error === 'network') {
-        setMicError('Network error — speech recognition requires an internet connection.')
-        return
-      }
-    }
-
-    recognition.onend = () => {
-      // Auto-restart if we're still supposed to be recording
-      if (recognitionRef.current === recognition) {
-        try {
-          recognition.start()
-        } catch (e) {
-          console.error('Failed to restart recognition:', e)
+      recognition.onerror = (event) => {
+        console.error('Speech recognition error:', event.error)
+        if (event.error === 'no-speech' || event.error === 'aborted') return
+        if (event.error === 'not-allowed') {
+          setMicError('Microphone access was denied.')
+          stopRecording()
+          return
+        }
+        if (event.error === 'network') {
+          setMicError('Network error — Web Speech API requires an internet connection.')
+          return
         }
       }
-    }
 
-    try {
-      recognition.start()
-      recognitionRef.current = recognition
-      setIsRecording(true)
-      setDuration(activeMeeting.duration || 0)
-    } catch (err) {
-      setMicError(`Failed to start transcription: ${err.message}`)
+      recognition.onend = () => {
+        if (recognitionRef.current === recognition) {
+          try { recognition.start() } catch {}
+        }
+      }
+
+      try {
+        recognition.start()
+        recognitionRef.current = recognition
+        setIsRecording(true)
+        setDuration(activeMeeting.duration || 0)
+      } catch (err) {
+        setMicError(`Failed to start transcription: ${err.message}`)
+      }
     }
   }
 
-  function stopRecording() {
-    if (recognitionRef.current) {
-      const rec = recognitionRef.current
-      recognitionRef.current = null
-      try { rec.stop() } catch {}
+  // ===== STOP RECORDING =====
+  async function stopRecording() {
+    const wasWhisperPath = !!audioContextRef.current
+
+    if (wasWhisperPath) {
+      // Clear interval
+      if (transcribeIntervalRef.current) {
+        clearInterval(transcribeIntervalRef.current)
+        transcribeIntervalRef.current = null
+      }
+
+      // Get remaining audio and transcribe
+      const remainingChunks = pcmChunksRef.current
+      pcmChunksRef.current = []
+      const sampleRate = audioContextRef.current?.sampleRate || 48000
+
+      // Disconnect and clean up
+      if (processorRef.current) {
+        try { processorRef.current.disconnect() } catch {}
+        processorRef.current = null
+      }
+      if (audioContextRef.current) {
+        try { audioContextRef.current.close() } catch {}
+        audioContextRef.current = null
+      }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach(t => t.stop())
+        streamRef.current = null
+      }
+
+      setIsRecording(false)
+
+      // Transcribe remaining audio
+      if (remainingChunks.length > 0) {
+        await transcribeChunk(remainingChunks, sampleRate)
+      }
+
+    } else {
+      // Web Speech API path
+      if (recognitionRef.current) {
+        const rec = recognitionRef.current
+        recognitionRef.current = null
+        try { rec.stop() } catch {}
+      }
+      setIsRecording(false)
     }
-    setIsRecording(false)
-    if (activeMeeting && activeMeeting.transcript.length > 0) {
-      setShowMashallah(true)
-    }
+
+    // Show Mashallah if there's transcript content
+    setMeetings(prev => {
+      const meeting = prev.find(m => m.id === activeMeetingIdRef.current)
+      if (meeting && meeting.transcript.length > 0) {
+        setShowMashallah(true)
+      }
+      return prev
+    })
   }
 
-  function handleGenerateSummary() {
+  // ===== GENERATE SUMMARY =====
+  async function handleGenerateSummary() {
     if (!activeMeeting || activeMeeting.transcript.length === 0) return
     setIsGenerating(true)
 
-    setTimeout(() => {
-      const summary = generateAISummary(
-        activeMeeting.transcript,
-        activeMeeting.notes,
-        activeMeeting.sections
-      )
+    const langdockKey = getLangdockKey()
+    const useAI = isElectron && langdockKey && window.electronAPI?.generateSummary
+
+    if (useAI) {
+      try {
+        const result = await window.electronAPI.generateSummary(
+          activeMeeting.transcript,
+          activeMeeting.notes,
+          activeMeeting.sections,
+          langdockKey
+        )
+        if (result.success && result.summary) {
+          updateMeeting(activeMeetingId, { summary: result.summary })
+        } else {
+          // Fallback to mock
+          const summary = generateMockSummary(activeMeeting.transcript, activeMeeting.notes, activeMeeting.sections)
+          updateMeeting(activeMeetingId, { summary })
+        }
+      } catch {
+        const summary = generateMockSummary(activeMeeting.transcript, activeMeeting.notes, activeMeeting.sections)
+        updateMeeting(activeMeetingId, { summary })
+      }
+    } else {
+      // Mock generation with delay
+      await new Promise(r => setTimeout(r, 1200))
+      const summary = generateMockSummary(activeMeeting.transcript, activeMeeting.notes, activeMeeting.sections)
       updateMeeting(activeMeetingId, { summary })
-      setIsGenerating(false)
-    }, 1500)
+    }
+
+    setIsGenerating(false)
   }
 
   function handleConnectGoogle() {
@@ -834,7 +1194,6 @@ export default function App() {
   function handleMeetingPopupStart(event) {
     const meeting = createMeeting('meeting', event.title)
     setMeetingPopup(null)
-    // If there's a meeting link, could open it
     if (event.meetingLink) {
       window.open(event.meetingLink, '_blank')
     }
@@ -854,6 +1213,7 @@ export default function App() {
           calendarEvents={calendarEvents}
           onConnectGoogle={handleConnectGoogle}
           onDisconnectGoogle={handleDisconnectGoogle}
+          onOpenSettings={() => setShowSettings(true)}
         />
 
         <div className="main">
@@ -880,7 +1240,7 @@ export default function App() {
                 />
                 <div className="meeting-meta">
                   <span>{formatDate(activeMeeting.createdAt)}</span>
-                  <span className="meta-dot">·</span>
+                  <span className="meta-dot">&middot;</span>
                   <span className="template-badge">{TEMPLATES[activeMeeting.template]?.name || 'Meeting'}</span>
                 </div>
               </div>
@@ -900,6 +1260,7 @@ export default function App() {
                   <TranscriptPanel
                     transcript={activeMeeting.transcript}
                     isRecording={isRecording}
+                    isTranscribing={isTranscribing}
                     micError={micError}
                   />
                 </div>
@@ -927,6 +1288,14 @@ export default function App() {
         <GoogleSetupModal
           onSave={handleSetupSave}
           onClose={() => setShowSetup(false)}
+        />
+      )}
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <SettingsModal
+          onClose={() => setShowSettings(false)}
+          whisperInstalled={whisperInstalled}
         />
       )}
     </div>

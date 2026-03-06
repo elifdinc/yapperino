@@ -1,6 +1,7 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, nativeImage, shell, session } = require('electron')
 const path = require('path')
 const { startCalendarPolling, handleCalendarAuth, getAuthUrl, isAuthenticated } = require('./calendar.cjs')
+const { checkWhisperInstalled, transcribeAudio, refineTranscription, generateAISummary } = require('./transcriber.cjs')
 
 const isDev = process.env.YAPPERINO_DEV === '1'
 
@@ -110,7 +111,7 @@ function showWindow() {
 // ===== APP LIFECYCLE =====
 
 app.whenReady().then(() => {
-  // Grant microphone permission for speech recognition
+  // Grant microphone permission for audio recording
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
     const allowed = ['media', 'mediaKeySystem', 'geolocation', 'notifications']
     callback(allowed.includes(permission))
@@ -166,6 +167,7 @@ app.whenReady().then(() => {
 
 // ===== IPC HANDLERS =====
 
+// Calendar
 ipcMain.handle('get-calendar-events', async () => {
   const { getUpcomingEvents } = require('./calendar.cjs')
   return getUpcomingEvents()
@@ -184,6 +186,11 @@ ipcMain.handle('calendar-connect', async () => {
   return { success: false }
 })
 
+ipcMain.handle('calendar-auth-callback', async (_, code) => {
+  return handleCalendarAuth(code)
+})
+
+// Window controls
 ipcMain.on('window-hide', () => {
   if (mainWindow) mainWindow.hide()
 })
@@ -192,9 +199,33 @@ ipcMain.on('window-minimize', () => {
   if (mainWindow) mainWindow.minimize()
 })
 
-// Handle OAuth callback
-ipcMain.handle('calendar-auth-callback', async (_, code) => {
-  return handleCalendarAuth(code)
+// ===== TRANSCRIPTION IPC =====
+
+ipcMain.handle('check-whisper', () => {
+  return checkWhisperInstalled()
+})
+
+ipcMain.handle('transcribe-audio', async (_, wavBuffer, langdockKey) => {
+  try {
+    let text = await transcribeAudio(wavBuffer)
+    if (langdockKey && text && text.trim()) {
+      text = await refineTranscription(text, langdockKey)
+    }
+    return { success: true, text }
+  } catch (err) {
+    console.error('Transcription error:', err.message)
+    return { success: false, error: err.message }
+  }
+})
+
+ipcMain.handle('generate-summary', async (_, transcript, notes, sections, apiKey) => {
+  try {
+    const summary = await generateAISummary(transcript, notes, sections, apiKey)
+    return { success: true, summary }
+  } catch (err) {
+    console.error('Summary error:', err.message)
+    return { success: false, error: err.message }
+  }
 })
 
 // Prevent app from quitting when all windows are closed (menu bar app)
