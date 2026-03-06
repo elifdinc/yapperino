@@ -1,0 +1,32 @@
+{
+  "name": "yapperino",
+  "private": true,
+  "version": "1.0.0",
+  "description": "The AI notepad for people who yap",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "start": "npm run build && electron .",
+    "start:dev": "concurrently \"vite\" \"wait-on http://localhost:5173 && YAPPERINO_DEV=1 electron .\"",
+    "package": "npm run build && electron-forge package",
+    "make": "npm run build && electron-forge make"
+  },
+  "devDependencies": {
+    "@electron-forge/cli": "^7.6.0",
+    "@electron-forge/maker-dmg": "^7.6.0",
+    "@electron-forge/maker-zip": "^7.6.0",
+    "@vitejs/plugin-react": "^5.1.4",
+    "concurrently": "^9.1.0",
+    "electron": "^33.3.1",
+    "sharp": "^0.34.5",
+    "vite": "^7.3.1",
+    "wait-on": "^8.0.0"
+  },
+  "dependencies": {
+    "electron-store": "^10.0.0",
+    "googleapis": "^144.0.0",
+    "react": "^19.2.4",
+    "react-dom": "^19.2.4"
+  }
+}

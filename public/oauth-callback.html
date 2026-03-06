@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html>
+<head><title>Yapperino - Auth Complete</title></head>
+<body>
+<h2 style="font-family:sans-serif;text-align:center;margin-top:40px">Connected! You can close this tab.</h2>
+<script>
+  // Extract access token from URL hash (implicit grant flow)
+  const hash = window.location.hash.substring(1)
+  const params = new URLSearchParams(hash)
+  const accessToken = params.get('access_token')
+  const expiresIn = params.get('expires_in')
+  const error = params.get('error')
+
+  if (accessToken && window.opener) {
+    window.opener.postMessage({
+      type: 'yapperino-google-auth',
+      accessToken,
+      expiresIn: parseInt(expiresIn, 10) || 3600
+    }, window.location.origin)
+    setTimeout(() => window.close(), 1500)
+  } else if (error) {
+    document.querySelector('h2').textContent = 'Authentication failed: ' + error
+  } else {
+    document.querySelector('h2').textContent = 'No token received. Please try again.'
+  }
+</script>
+</body>
+</html>
