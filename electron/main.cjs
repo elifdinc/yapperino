@@ -207,13 +207,19 @@ ipcMain.handle('check-whisper', () => {
 
 ipcMain.handle('transcribe-audio', async (_, wavBuffer, langdockKey) => {
   try {
+    const bufferSize = wavBuffer ? wavBuffer.byteLength || wavBuffer.length || 0 : 0
+    console.log(`[Yapperino] Transcribing ${(bufferSize / 1024).toFixed(1)}KB WAV chunk...`)
+
     let text = await transcribeAudio(wavBuffer)
+    console.log(`[Yapperino] Whisper result: "${(text || '').slice(0, 100)}${text && text.length > 100 ? '...' : ''}"`)
+
     if (langdockKey && text && text.trim()) {
+      console.log('[Yapperino] Refining with Langdock...')
       text = await refineTranscription(text, langdockKey)
     }
     return { success: true, text }
   } catch (err) {
-    console.error('Transcription error:', err.message)
+    console.error('[Yapperino] Transcription error:', err.message)
     return { success: false, error: err.message }
   }
 })

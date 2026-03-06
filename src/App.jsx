@@ -560,7 +560,9 @@ function TranscriptPanel({ transcript, isRecording, isTranscribing, micError }) 
         {transcript.length === 0 && !micError && (
           <div className="panel-empty">
             {isRecording
-              ? 'Listening... Start speaking.'
+              ? (isTranscribing
+                ? 'Processing audio with whisper.cpp...'
+                : 'Listening... Transcription appears every ~10 seconds.')
               : 'Hit record to start capturing your meeting.'}
           </div>
         )}
@@ -890,8 +892,16 @@ export default function App() {
   }
 
   // ===== Transcribe a PCM chunk via whisper-cli =====
+  const isTranscribingRef = useRef(false)
+
   async function transcribeChunk(pcmChunks, sampleRate) {
     if (pcmChunks.length === 0) return
+
+    // Guard against overlapping transcriptions — queue chunks back
+    if (isTranscribingRef.current) {
+      pcmChunksRef.current = [...pcmChunks, ...pcmChunksRef.current]
+      return
+    }
 
     // Merge Float32Array chunks into one
     const totalLength = pcmChunks.reduce((acc, c) => acc + c.length, 0)
@@ -906,7 +916,7 @@ export default function App() {
 
     // Check if there's actual audio (not just silence)
     const rms = Math.sqrt(merged.reduce((sum, s) => sum + s * s, 0) / merged.length)
-    if (rms < 0.003) return // too quiet, skip
+    if (rms < 0.002) return // too quiet, skip
 
     // Encode as WAV
     const wavBuffer = encodeWAV(merged, sampleRate)
@@ -915,6 +925,7 @@ export default function App() {
     const langdockKey = getLangdockKey()
     const refine = getRefineEnabled()
 
+    isTranscribingRef.current = true
     setIsTranscribing(true)
     try {
       const result = await window.electronAPI.transcribeAudio(
@@ -935,10 +946,13 @@ export default function App() {
         }
       } else if (!result.success) {
         console.error('Transcription failed:', result.error)
+        setMicError(`Transcription error: ${result.error}`)
       }
     } catch (err) {
       console.error('Transcription IPC error:', err)
+      setMicError(`Transcription error: ${err.message}`)
     } finally {
+      isTranscribingRef.current = false
       setIsTranscribing(false)
     }
   }
@@ -994,21 +1008,26 @@ export default function App() {
           pcmChunksRef.current.push(new Float32Array(data))
         }
 
+        // Connect through a silent gain node to prevent mic feedback through speakers
+        // ScriptProcessorNode requires an output connection to fire events
         source.connect(processor)
-        processor.connect(audioContext.destination)
+        const silentOutput = audioContext.createGain()
+        silentOutput.gain.value = 0
+        processor.connect(silentOutput)
+        silentOutput.connect(audioContext.destination)
 
         // Store refs for cleanup
         audioContextRef.current = audioContext
         streamRef.current = stream
         processorRef.current = processor
 
-        // Set up chunked transcription (every 12 seconds)
+        // Set up chunked transcription every 10 seconds
         const intervalId = setInterval(() => {
           if (!isRecordingRef.current) return
           const chunks = pcmChunksRef.current
           pcmChunksRef.current = []
           transcribeChunk(chunks, sampleRate)
-        }, 12000)
+        }, 10000)
 
         transcribeIntervalRef.current = intervalId
 
