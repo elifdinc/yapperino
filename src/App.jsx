@@ -216,20 +216,14 @@ function GoogleSetupModal({ onSave, onClose }) {
         </div>
         <div className="modal-body">
           <p className="modal-desc">
-            To connect your Google Calendar, you need a Google Cloud OAuth Client ID.
+            One-time setup: Google requires an OAuth Client ID so Yapperino can read your calendar.
+            <br /><br />
+            <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Open Google Cloud Console</a> → Create OAuth Client ID (Web app) → enable Calendar API → paste ID below.
+            <br />
+            Redirect URI: <code>{window.location.origin}/oauth-callback.html</code>
           </p>
-          <ol className="setup-steps">
-            <li>Go to <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Google Cloud Console</a></li>
-            <li>Create a project (or select existing)</li>
-            <li>Enable the <strong>Google Calendar API</strong></li>
-            <li>Create OAuth 2.0 Client ID (type: <strong>Web application</strong>)</li>
-            <li>
-              Add redirect URI: <code>{window.location.origin}/oauth-callback.html</code>
-            </li>
-            <li>Copy the Client ID below</li>
-          </ol>
           <label className="setup-label">
-            Google OAuth Client ID
+            Client ID
             <input
               type="text"
               className="setup-input"
