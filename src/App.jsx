@@ -963,10 +963,23 @@ export default function App() {
       return
     }
 
-    const useWhisper = isElectron && whisperInstalled && window.electronAPI?.transcribeAudio
+    if (isElectron && window.electronAPI?.transcribeAudio) {
+      // ===== ELECTRON: Use whisper.cpp (inline check) =====
+      // Check whisper installation inline — don't rely on async state
+      let whisperOk = whisperInstalled
+      if (!whisperOk) {
+        try {
+          whisperOk = await window.electronAPI.checkWhisper()
+          if (whisperOk) setWhisperInstalled(true)
+        } catch {}
+      }
 
-    if (useWhisper) {
-      // ===== WHISPER.CPP PATH (Electron) =====
+      if (!whisperOk) {
+        stream.getTracks().forEach(t => t.stop())
+        setMicError('whisper.cpp not found. Install Whisperino first, then restart Yapperino. Open Settings (gear icon) for details.')
+        return
+      }
+
       try {
         const audioContext = new AudioContext()
         const source = audioContext.createMediaStreamSource(stream)
@@ -1007,18 +1020,14 @@ export default function App() {
         setMicError(`Failed to start audio capture: ${err.message}`)
       }
 
-    } else {
-      // ===== WEB SPEECH API PATH (Browser fallback) =====
+    } else if (!isElectron) {
+      // ===== BROWSER ONLY: Web Speech API =====
       // Stop the getUserMedia stream — Speech Recognition manages its own mic
       stream.getTracks().forEach(track => track.stop())
 
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition
       if (!SpeechRecognition) {
-        if (isElectron && !whisperInstalled) {
-          setMicError('whisper.cpp not found. Install Whisperino first, then restart Yapperino. Open Settings for details.')
-        } else {
-          setMicError('Speech Recognition is not supported in this browser. Use Chrome or the desktop app.')
-        }
+        setMicError('Speech Recognition is not supported in this browser. Use Chrome or the desktop app.')
         return
       }
 
@@ -1073,6 +1082,11 @@ export default function App() {
       } catch (err) {
         setMicError(`Failed to start transcription: ${err.message}`)
       }
+
+    } else {
+      // Electron but transcribeAudio API missing — shouldn't happen
+      stream.getTracks().forEach(t => t.stop())
+      setMicError('Transcription API not available. Try restarting Yapperino.')
     }
   }
 
